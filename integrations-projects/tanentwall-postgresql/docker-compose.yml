@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tenantwall-postgres
+    environment:
+      POSTGRES_DB: tenantwall_demo
+      POSTGRES_USER: tenantwall
+      POSTGRES_PASSWORD: tenantwall_secret
+    ports:
+      - "5433:5432"    # 5433 عشان مايتعارضش مع postgres محلي لو موجود
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tenantwall -d tenantwall_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:

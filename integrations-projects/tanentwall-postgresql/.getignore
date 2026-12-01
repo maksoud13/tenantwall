@@ -1,0 +1,12 @@
+target/
+*.class
+*.jar
+*.log
+
+.vscode/
+.idea/
+*.iml
+
+.venv/
+venv/
+__pycache__/

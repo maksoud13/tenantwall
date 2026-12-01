@@ -7,11 +7,11 @@
     <parent>
         <groupId>io.github.maksoud13</groupId>
         <artifactId>tenantwall-parent</artifactId>
-        <version>1.2.1</version>
+        <version>1.2.2</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
     <name>TenantWall Agent</name>
-     <description>Java agent for zero-code multi-tenant data isolation at JDBC layer</description>
+    <description>Java agent for zero-code multi-tenant data isolation at JDBC layer</description>
     <artifactId>agent-module</artifactId>
     <packaging>jar</packaging>
     <properties>
@@ -171,12 +171,11 @@
                 <configuration>
                     <archive>
                         <manifestEntries>
-                            <!-- السطر السحري: بيقول للـ JVM مين الـ Agent الأساسي -->
-                            <!-- ملاحظة: يُفضل تسمية الكلاس بحرف كبير مثل TenantwallAgent حسب
-                            اتفاقية Java -->
-                            <Premain-Class>io.github.maksoud13.agent.tenantwallAgent</Premain-Class>
+                            <Premain-Class>com.tenantwall.agent.tenantwallAgent</Premain-Class>
+                            <Agent-Class>com.tenantwall.agent.tenantwallAgent</Agent-Class>
                             <Can-Redefine-Classes>true</Can-Redefine-Classes>
                             <Can-Retransform-Classes>true</Can-Retransform-Classes>
+                            <Can-Set-Native-Method-Prefix>true</Can-Set-Native-Method-Prefix>
                         </manifestEntries>
                     </archive>
                 </configuration>
@@ -214,9 +213,11 @@
                                 <transformer
                                     implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <manifestEntries>
-                                        <Premain-Class>io.github.maksoud13.agent.tenantwallAgent</Premain-Class>
+                                        <Premain-Class>com.tenantwall.agent.tenantwallAgent</Premain-Class>
+                                        <Agent-Class>com.tenantwall.agent.tenantwallAgent</Agent-Class>
                                         <Can-Redefine-Classes>true</Can-Redefine-Classes>
                                         <Can-Retransform-Classes>true</Can-Retransform-Classes>
+                                        <Can-Set-Native-Method-Prefix>true</Can-Set-Native-Method-Prefix>
                                     </manifestEntries>
                                 </transformer>
                             </transformers>
