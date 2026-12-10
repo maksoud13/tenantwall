@@ -60,3 +60,8 @@ agent-module/.jqwik-database
 megaexample/results/
 megaexample/test-reports/
 *.bak
+
+new test
+k6-raw.json
+results/intercepted/
+results/baseline/
