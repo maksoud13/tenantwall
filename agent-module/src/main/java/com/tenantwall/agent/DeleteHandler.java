@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
  * table. The filter injection makes it scoped to the current tenant only.
  */
 public class DeleteHandler {
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     public static String handle(Delete delete, String column, String value) {
         boolean targetExcluded = isExcluded(delete.getTable());

@@ -43,7 +43,7 @@ import java.util.Base64;
  */
 public class TenantWallFilter implements Filter {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Override

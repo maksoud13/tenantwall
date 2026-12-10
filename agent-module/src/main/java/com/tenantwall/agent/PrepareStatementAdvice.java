@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 
 public class PrepareStatementAdvice {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     @Advice.OnMethodEnter
     public static void intercept(

@@ -50,7 +50,7 @@ import java.util.Set;
  * filtering. The per-item model prevents this.
  */
 public class SelectHandler {
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     public static String handle(Select select, String column, String value) {
         process(select, column, value, Collections.emptySet());

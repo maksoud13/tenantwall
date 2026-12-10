@@ -30,7 +30,7 @@ import org.slf4j.LoggerFactory;
  * statement is at least scoped to a single tenant.
  */
 public class UpdateHandler {
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     public static String handle(Update update, String column, String value) {
         boolean targetExcluded = isExcluded(update.getTable());

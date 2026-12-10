@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
  * </ul>
  */
 public class SmartSqlModifier {
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     private static final Cache<String, String> CACHE = Caffeine.newBuilder()
             .maximumSize(10_000)

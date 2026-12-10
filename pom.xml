@@ -6,7 +6,7 @@
 
     <groupId>io.github.maksoud13</groupId>
     <artifactId>tenantwall-parent</artifactId>
-    <version>1.2.1</version>
+    <version>1.2.2</version>
     <packaging>pom</packaging>
 
     <name>TenantWall</name>

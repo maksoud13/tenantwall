@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 
 public class TenantWallStatementInspector implements StatementInspector {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     @Override
     public String inspect(String sql) {
