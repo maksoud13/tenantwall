@@ -18,30 +18,14 @@
 TenantWall is a Java agent that intercepts every SQL query at the JDBC layer and injects tenant filters — with **zero application code changes**. It works with any framework that uses JDBC (Spring Boot, Quarkus, plain Java) and any database.
 
 **SELECT** — row-level read isolation:
+
 ```diff
 - SELECT * FROM products;
 + SELECT * FROM products WHERE tenant_id = 'ACME';
 ```
 
-**INSERT** — `tenant_id` injected at the exact schema position:
-```diff
-- INSERT INTO products (name, price) VALUES ('Widget', 99);
-+ INSERT INTO products (name, price, tenant_id) VALUES ('Widget', 99, 'ACME');
-```
+**CTE with aggregation** — filters are pushed *inside* the `WITH` body, not just the outer query:
 
-**UPDATE** — WHERE clause hardened so no cross-tenant row can be modified:
-```diff
-- UPDATE products SET price = 100 WHERE id = 42;
-+ UPDATE products SET price = 100 WHERE id = 42 AND products.tenant_id = 'ACME';
-```
-
-**DELETE** — same protection as UPDATE:
-```diff
-- DELETE FROM products WHERE id = 42;
-+ DELETE FROM products WHERE id = 42 AND products.tenant_id = 'ACME';
-```
-
-**CTE with aggregation** — CTE bodies are filtered before aggregation runs:
 ```diff
 - WITH totals AS (SELECT customer_id, SUM(amount) total FROM orders GROUP BY customer_id)
 - SELECT * FROM totals;
@@ -49,16 +33,7 @@ TenantWall is a Java agent that intercepts every SQL query at the JDBC layer and
 + SELECT * FROM totals;
 ```
 
-**Chained CTEs with JOIN** — every physical table in every CTE body is scoped:
-```diff
-- WITH active AS (SELECT * FROM products WHERE active = true),
--      items  AS (SELECT * FROM order_items)
-- SELECT * FROM active JOIN items ON active.id = items.product_id;
-+ WITH active AS (SELECT * FROM products WHERE active = true AND products.tenant_id = 'ACME'),
-+      items  AS (SELECT * FROM order_items WHERE order_items.tenant_id = 'ACME')
-+ SELECT * FROM active JOIN items ON active.id = items.product_id;
-```
-
+`INSERT`, `UPDATE`, and `DELETE` receive the same treatment (`tenant_id` injected at schema position on insert, `WHERE` clause hardened on update/delete). Worked examples for all four operations — including chained CTEs with JOINs — in [docs/03-the-solution.md](./docs/03-the-solution.md).
 
 Your application code doesn't change. Not one line. Not one annotation.
 
@@ -77,32 +52,122 @@ Your application code doesn't change. Not one line. Not one annotation.
 
 ## Quick Start (2 minutes)
 
-### 1. Add the dependency (Maven Central)
+> **Requirements:** Java 21+, Maven 3.9+, Docker. Spring Boot is the fastest path (starter module), but the agent itself works with Quarkus, plain Java, or Tomcat WARs — see [non-Spring launch](#non-spring-launch).
+
+### 1. Add the dependencies (Maven Central)
 
 ```xml
 <dependency>
     <groupId>io.github.maksoud13</groupId>
     <artifactId>tenantwall-spring-boot-starter</artifactId>
-    <version>1.2.0</version>
+    <version>1.2.2</version>
+</dependency>
+
+<dependency>
+    <groupId>io.github.maksoud13</groupId>
+    <artifactId>agent-module</artifactId>
+    <version>1.2.2</version>
+    <scope>provided</scope>
 </dependency>
 ```
 
-### 2. Run the Python Parser (Docker Hub)
+`tenantwall-spring-boot-starter` handles Spring auto-registration. `agent-module` is the actual `-javaagent:` jar — `provided` so it isn't packaged into your fat jar. Both resolve to `~/.m2/repository/io/github/maksoud13/...` after `mvn dependency:resolve`.
+
+### 2. Start the Python parser (Docker Hub)
 
 ```bash
 docker run -d --name tenantwall-parser \
   -p 127.0.0.1:8000:8000 \
-  -e TENANTWALL_PARSER_SECRET="your-32-char-secret-here" \
-  maksoud13/tenantwall-parser:latest
+  -e TENANTWALL_PARSER_SECRET="change-me-to-32-char-secret-minimum" \
+  maksoud13/tenantwall-parser:1.2.2
 ```
 
-> Use the same secret in your `tenantwall.properties`.
+> The parser is only invoked for complex queries (CTEs, window functions). Simple `SELECT / INSERT / UPDATE / DELETE` rewrite in-process on the JVM — no Python needed if you never run CTEs. But OLAP-style queries **will fail closed** without it, so the parser is strongly recommended even in dev.
 
-### 3. Run your app with the agent
+### 3. Create `tenantwall.properties`
+
+The agent reads this file **before Spring starts**, so it's a standalone properties file — not `application.yml`. Minimum viable config:
+
+```properties
+# How to extract the tenant from each request. Pick exactly one strategy.
+tenantwall.tenant.strategy=header
+tenantwall.tenant.headerName=X-Tenant-Id
+
+# Column injected into every query
+tenantwall.filter.column=tenant_id
+
+# What happens when no tenant is present in the request.
+# FAIL = reject the query (safe default), SKIP = run unfiltered (do NOT use in prod)
+tenantwall.filter.onMissing=FAIL
+
+# How tenant_id is set on INSERT.
+# APPEND = add tenant_id as the last column (requires explicit column list in INSERT)
+tenantwall.insert.strategy=APPEND
+
+# Parser sidecar (required for CTE / window function support)
+tenantwall.parser.url=http://localhost:8000
+tenantwall.parser.secret=change-me-to-32-char-secret-minimum
+```
+
+> The `parser.secret` must match `TENANTWALL_PARSER_SECRET` in the Docker command above. Mismatch produces a **401 from the parser and a fail-closed rejection** on every CTE query — this is intentional (better to reject than leak), not a bug.
+
+### 4. Launch your app with the agent
+
+**`mvn spring-boot:run`** — easiest path, no classpath gymnastics needed:
 
 ```bash
-java -javaagent:agent-module-1.2.0.jar=tenantwall.properties -jar app.jar
+mvn spring-boot:run \
+  -Dspring-boot.run.jvmArguments="\
+    -javaagent:${HOME}/.m2/repository/io/github/maksoud13/agent-module/1.2.2/agent-module-1.2.2.jar \
+    -Dtenantwall.config=/absolute/path/to/tenantwall.properties"
 ```
+
+**`java -jar`** — the agent loads before the app classpath, so SLF4J must be on the boot classpath explicitly:
+
+```bash
+AGENT_JAR=~/.m2/repository/io/github/maksoud13/agent-module/1.2.2/agent-module-1.2.2.jar
+SLF4J=$(find ~/.m2/repository/org/slf4j/slf4j-api -name "slf4j-api-*.jar" | tail -1)
+LOGBACK_C=$(find ~/.m2/repository/ch/qos/logback/logback-classic -name "logback-classic-*.jar" | tail -1)
+LOGBACK_CORE=$(find ~/.m2/repository/ch/qos/logback/logback-core -name "logback-core-*.jar" | tail -1)
+BOOTCP="${SLF4J}:${LOGBACK_C}:${LOGBACK_CORE}"
+
+java \
+  -javaagent:"${AGENT_JAR}" \
+  -Xbootclasspath/a:"${BOOTCP}" \
+  -Dtenantwall.config=/absolute/path/to/tenantwall.properties \
+  -jar your-app.jar
+```
+
+> **Windows:** use `;` (semicolon) as the `-Xbootclasspath/a:` separator instead of `:`. Or just use `mvn spring-boot:run` above — the Maven plugin loads SLF4J before the agent so no extra flags are needed.
+
+<a name="non-spring-launch"></a>
+**Non-Spring** — same `-javaagent:` + `-Dtenantwall.config=` flags. The `tenantwall-spring-boot-starter` dependency only exists for Spring's auto-registration of the `TenantWallFilter` bean; the agent itself is framework-agnostic.
+
+### 5. Verify it works
+
+```bash
+# Cross-tenant read should return 404 (product 1 belongs to TENANT_001)
+curl -H "X-Tenant-Id: TENANT_002" http://localhost:8080/api/products/1
+
+# Own-tenant read should return 200
+curl -H "X-Tenant-Id: TENANT_001" http://localhost:8080/api/products/1
+
+# No tenant header: 500 with TenantWallParseException
+# (because filter.onMissing=FAIL — this is the fail-closed default)
+curl http://localhost:8080/api/products/1
+```
+
+If cross-tenant returns **200 with data**, the agent isn't attached — check that startup log shows `[AGENT] tenantwall Agent Loaded`.
+
+### Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `ClassNotFoundException: io.github.maksoud13.agent.tenantwallAgent` | v1.2.1 jar (`MANIFEST.MF` bug) | Upgrade to 1.2.2 — v1.2.1 does not load |
+| `NoClassDefFoundError: org/slf4j/LoggerFactory` | `-jar` launch without `-Xbootclasspath/a:` | Use `mvn spring-boot:run`, or pass the `-Xbootclasspath/a:` from step 4 |
+| `TenantWallParseException: Python service rejected auth (HTTP 401)` | `tenantwall.parser.secret` doesn't match `TENANTWALL_PARSER_SECRET` | Make them match |
+| `TenantWallParseException: tenant ID is missing` | No tenant in request (no header/cookie/JWT claim) | Expected with `onMissing=FAIL` — send the tenant, or set `onMissing=SKIP` for tests |
+| No `[AGENT] tenantwall Agent Loaded` in startup log | `-javaagent:` not passed, or wrong jar path | Check the jar path exists: `ls -l $(echo $AGENT_JAR)` |
 
 ---
 
@@ -128,8 +193,6 @@ Full details: [The Solution → Tenant Resolution Strategies](./docs/03-the-solu
 
 ### Summary
 
-> Full breakdown and per-class coverage gaps: [docs/07-test-results.md](./docs/07-test-results.md)
-
 | Category | Tests | Status |
 |:---|:---:|:---|
 | Unit — Java | 256 | ✅ 256 / 256 |
@@ -142,7 +205,7 @@ Full details: [The Solution → Tenant Resolution Strategies](./docs/03-the-solu
 
 **Total: 414 automated tests** across Java (256) + Python (48) + Integration (88) + Strategy (14) + Concurrency (2) + JWT E2E (6).
 
-### Coverage (JaCoCo, v1.2.1)
+### Coverage (JaCoCo)
 
 | Metric | Covered | Total | % |
 |:---|---:|---:|---:|
@@ -170,10 +233,11 @@ Agent overhead at the JVM level: `process_cpu_usage` = 4.3%, `jvm_gc_overhead` =
 
 | Version | Fix |
 |:---|:---|
+| **v1.2.2** | **Hotfix: `Premain-Class` corrected.** v1.2.1 shipped to Maven Central with `MANIFEST.MF` setting `Premain-Class` to the Maven groupId (`io.github.maksoud13.agent.tenantwallAgent`) instead of the actual Java class (`com.tenantwall.agent.tenantwallAgent`). Every v1.2.1 user got `ClassNotFoundException` on startup — the jar did not load. Also made `Logger log` fields `public` on 17 classes to avoid `IllegalAccessError` when ByteBuddy-inlined advice accesses them. **v1.2.1 is unusable; upgrade to v1.2.2.** |
 | v1.2.1 | `TenantWallStatementInspector.inspect()` now reads the configured `tenantwall.filter.column` instead of a hardcoded `"tenant_id"`. Previously, configuring `-Dtenantwall.filter.column=org_id` had no effect at the Hibernate inspector layer — the inspector still injected `WHERE tenant_id = '...'`, which would fail at the DB layer with a misleading "unknown column" error or, worse, silently run unfiltered if the DB ignored the predicate. |
-| v1.2.1 | `TenantWallStatementInspector.inspect()` now lets `TenantWallParseException` propagate instead of catching `Exception` and returning the original SQL. The previous catch-block silently reverted the v1.3.0 fail-closed default to fail-open. |
+| v1.2.1 | `TenantWallStatementInspector.inspect()` now lets `TenantWallParseException` propagate instead of catching `Exception` and returning the original SQL. The previous catch-block silently reverted the fail-closed default to fail-open. |
 
-If you are running v1.2.0 and use the Hibernate `TenantWallStatementInspector` (either auto-registered by the starter or wired manually), upgrade to v1.2.1.
+**If you are on v1.2.0 or v1.2.1 and use the Hibernate `TenantWallStatementInspector` (auto-registered by the starter or wired manually), upgrade to v1.2.2.** v1.2.0 has the security fixes missing; v1.2.1 is broken on load.
 
 ---
 
