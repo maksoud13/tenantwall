@@ -15,7 +15,7 @@ K6_SCRIPT_WIN="$(cygpath -w "$K6_SCRIPT" 2>/dev/null || echo "$K6_SCRIPT")"
 RESULTS="$ROOT/results/strategies"
 BASE="http://localhost:8080"
 WIN_HOME="$(cygpath -w "$HOME")"
-AGENT_JAR="${WIN_HOME}\\.m2\\repository\\com\\tenantwall\\agent-module\\1.0.0-SNAPSHOT\\agent-module-1.0.0-SNAPSHOT.jar"
+AGENT_JAR="${WIN_HOME}\\.m2\\repository\\io\\github\\maksoud13\\agent-module\\1.2.2\\agent-module-1.2.2.jar"
 
 # ═══ preflight ═══
 echo "════ preflight ════"

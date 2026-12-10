@@ -4,8 +4,8 @@ set -u
 BASE="http://localhost:8080"
 PARSER="http://127.0.0.1:8000"
 
-ID_T1_OWN=800001
-ID_T2_OWN=900001
+ID_T1_OWN=1
+ID_T2_OWN=5001
 
 PASS=0
 FAIL=0

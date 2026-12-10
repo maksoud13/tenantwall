@@ -16,12 +16,26 @@ BACKUP="$ROOT/tenantwall.properties.bak"
 LOG="/tmp/tw-test.log"
 BASE="http://localhost:8080"
 
-ID_T1_OWN=800001
-ID_T2_OWN=900001
+ID_T1_OWN=1
+ID_T2_OWN=5001
 
-M2_AGENT="$(cygpath -u "$HOME")/.m2/repository/com/tenantwall/agent-module/1.0.0-SNAPSHOT/agent-module-1.0.0-SNAPSHOT.jar"
+# ── Resolve SLF4J jars for -Xbootclasspath/a ──
+resolve_bootcp() {
+    local api lc lk
+    api=$(find "$HOME/.m2/repository/org/slf4j/slf4j-api" -name "slf4j-api-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    lc=$(find "$HOME/.m2/repository/ch/qos/logback/logback-classic" -name "logback-classic-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    lk=$(find "$HOME/.m2/repository/ch/qos/logback/logback-core" -name "logback-core-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    [ -z "$api" ] && { echo "ERROR: slf4j-api jar missing" >&2; return 1; }
+    local p; p="$(cygpath -w "$api")"
+    [ -n "$lc" ] && p="${p};$(cygpath -w "$lc")"
+    [ -n "$lk" ] && p="${p};$(cygpath -w "$lk")"
+    echo "$p"
+}
+BOOTCP="$(resolve_bootcp)" || exit 1
+
+M2_AGENT="$(cygpath -u "$HOME")/.m2/repository/io/github/maksoud13/agent-module/1.2.2/agent-module-1.2.2.jar"
 WIN_HOME="$(cygpath -w "$HOME")"
-AGENT_JAR_WIN="${WIN_HOME}\\.m2\\repository\\com\\tenantwall\\agent-module\\1.0.0-SNAPSHOT\\agent-module-1.0.0-SNAPSHOT.jar"
+AGENT_JAR_WIN="${WIN_HOME}\\.m2\\repository\\io\\github\\maksoud13\\agent-module\\1.2.2\\agent-module-1.2.2.jar"
 
 [[ -f "$M2_AGENT" ]] || { echo "❌ agent jar not found: $M2_AGENT"; exit 1; }
 [[ -f "$APP" ]]      || { echo "❌ megaexample.jar not found. Build first."; exit 1; }
@@ -58,6 +72,7 @@ start_app() {
     echo "▶ starting app..."
     : > "$LOG"
     java -javaagent:"${AGENT_JAR_WIN}" \
+         -Xbootclasspath/a:"${BOOTCP}" \
          -Dtenantwall.config="${PROPS_WIN}" \
          -Dfile.encoding=UTF-8 \
          -Xms1g -Xmx2g \
@@ -204,6 +219,7 @@ test_validation_bad() {
     write_props "tenantwall.tenant.strategy=bogus"
     : > "$LOG"
     java -javaagent:"${AGENT_JAR_WIN}" \
+         -Xbootclasspath/a:"${BOOTCP}" \
          -Dtenantwall.config="${PROPS_WIN}" \
          -jar "$APP_WIN" > "$LOG" 2>&1 &
     PID=$!
@@ -233,7 +249,7 @@ tenantwall.tenant.cookieName=tenant_id
 tenantwall.tenant.sessionKey=TENANT_ID"
     start_app || return
 
-    if grep -q "WARNING: strategy=header but tenantwall.tenant.cookieName\|WARNING: strategy=header but tenantwall.tenant.sessionKey" "$LOG"; then
+   if grep -qiE "strategy=header but .*(cookieName|sessionKey)" "$LOG"; then
         ok "conflict: warning printed"
     else
         bad "conflict: no warning"

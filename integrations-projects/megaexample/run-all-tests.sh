@@ -7,6 +7,23 @@ set -o pipefail
 
 cd "$(dirname "$0")"
 
+# ── Resolve SLF4J jars for -Xbootclasspath/a ──
+# The agent jar is NOT shaded with SLF4J, so premain cannot see the
+# application's SLF4J on the normal classpath. Appending the SLF4J jars
+# to the boot classpath makes them visible when the agent loads.
+resolve_bootcp() {
+    local api lc lk
+    api=$(find "$HOME/.m2/repository/org/slf4j/slf4j-api" -name "slf4j-api-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    lc=$(find "$HOME/.m2/repository/ch/qos/logback/logback-classic" -name "logback-classic-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    lk=$(find "$HOME/.m2/repository/ch/qos/logback/logback-core" -name "logback-core-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    [ -z "$api" ] && { echo "ERROR: slf4j-api jar missing in ~/.m2 — run 'mvn dependency:resolve'" >&2; return 1; }
+    local p; p="$(cygpath -w "$api")"
+    [ -n "$lc" ] && p="${p};$(cygpath -w "$lc")"
+    [ -n "$lk" ] && p="${p};$(cygpath -w "$lk")"
+    echo "$p"
+}
+BOOTCP="$(resolve_bootcp)" || exit 1
+
 QUICK=0
 SKIP_STRATEGIES=0
 for arg in "$@"; do
@@ -20,7 +37,7 @@ STAGE_DURATION=$([ "$QUICK" = "1" ] && echo "1m" || echo "3m")
 VUS=$([ "$QUICK" = "1" ] && echo "10" || echo "30")
 
 WIN_HOME="$(cygpath -w "$HOME" 2>/dev/null || echo "$HOME")"
-AGENT_JAR="${WIN_HOME}/.m2/repository/com/tenantwall/agent-module/1.0.0-SNAPSHOT/agent-module-1.0.0-SNAPSHOT.jar"
+AGENT_JAR="${WIN_HOME}/.m2/repository/io/github/maksoud13/agent-module/1.2.2/agent-module-1.2.2.jar"
 AGENT_JAR_UNIX="$(cygpath -u "$AGENT_JAR" 2>/dev/null || echo "$AGENT_JAR")"
 APP_JAR="target/megaexample.jar"
 APP_WIN="$(cygpath -w "$(pwd)/$APP_JAR" 2>/dev/null || echo "$APP_JAR")"
@@ -87,6 +104,7 @@ docker ps --format '{{.Names}}' 2>/dev/null | grep -q "mega-mysql" || { err "meg
 ok "App JAR:   $APP_JAR"
 ok "Agent JAR: $AGENT_JAR_UNIX"
 ok "Maven:     $MVN_BIN"
+ok "BootCP:    $BOOTCP"
 
 if curl -s --max-time 2 "$PARSER_URL" >/dev/null 2>&1; then
     ok "Parser responding on :8000"
@@ -139,6 +157,7 @@ APP_LOG="$REPORT_DIR/app.log"
 : > "$APP_LOG"
 
 java -javaagent:"${AGENT_JAR}" \
+     -Xbootclasspath/a:"${BOOTCP}" \
      -Dtenantwall.config="${CONFIG_WIN}" \
      -Dfile.encoding=UTF-8 \
      -Xms2g -Xmx5g \

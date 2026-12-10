@@ -22,11 +22,11 @@ import java.util.Random;
 @Profile("seed")
 public class DataSeeder implements CommandLineRunner {
 
-    private static final int TENANTS = 50;
-    private static final int PRODUCTS_PER_TENANT = 100_000;
-    private static final int VARIANTS_PER_TENANT = 100_000;
-    private static final int CUSTOMERS_PER_TENANT = 500;
-    private static final int ORDERS_PER_TENANT = 500;
+    private static final int TENANTS = 20;
+    private static final int PRODUCTS_PER_TENANT = 5_000;
+    private static final int VARIANTS_PER_TENANT = 5_000;
+    private static final int CUSTOMERS_PER_TENANT = 50;
+    private static final int ORDERS_PER_TENANT = 50;
     private static final int ITEMS_PER_ORDER = 3;
     private static final int BATCH_SIZE = 5000;
 

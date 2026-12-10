@@ -19,8 +19,8 @@
 
     <properties>
         <java.version>21</java.version>
-        <tenantwall.agent.jar>
-            ${user.home}/.m2/repository/com/tenantwall/agent-module/1.2.0/agent-module-1.2.0.jar</tenantwall.agent.jar>
+        <tenantwall.version>1.2.2</tenantwall.version>
+        <tenantwall.agent.jar>${settings.localRepository}/io/github/maksoud13/agent-module/${tenantwall.version}/agent-module-${tenantwall.version}.jar</tenantwall.agent.jar>
         <tenantwall.config.file>${project.basedir}/tenantwall.properties</tenantwall.config.file>
     </properties>
 
@@ -62,15 +62,45 @@
         <!-- ⚠️ TenantWall — provided scope (loaded via -javaagent) -->
         <dependency>
             <groupId>io.github.maksoud13</groupId>
-            <artifactId>agent-module</artifactId>
-            <version>1.2.0</version>
-            <scope>provided</scope>
+            <artifactId>tenantwall-spring-boot-starter</artifactId>
+            <version>${tenantwall.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>ch.qos.logback</groupId>
+                    <artifactId>logback-classic</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>ch.qos.logback</groupId>
+                    <artifactId>logback-core</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
+
         <dependency>
             <groupId>io.github.maksoud13</groupId>
-            <artifactId>tenantwall-spring-boot-starter</artifactId>
-            <version>1.2.0</version>
+            <artifactId>agent-module</artifactId>
+            <version>${tenantwall.version}</version>
+            <scope>provided</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>ch.qos.logback</groupId>
+                    <artifactId>logback-classic</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>ch.qos.logback</groupId>
+                    <artifactId>logback-core</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
+        <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -85,6 +115,7 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
+                    <mainClass>com.megaexample.MegaApplication</mainClass>
                     <agents>
                         <agent>${tenantwall.agent.jar}</agent>
                     </agents>
@@ -100,8 +131,7 @@
                     <includes>
                         <include>**/*IT.java</include>
                     </includes>
-                    <!-- ⚠️ NO `=configfile` in -javaagent (space in "New folder" breaks it) -->
-                    <!-- Config passed via -D system property instead -->
+                    <!-- ⚠️ Config passed via -D system property, not -javaagent=...=configfile -->
                     <argLine>
                         -javaagent:${tenantwall.agent.jar}
                         -Dfile.encoding=UTF-8
@@ -111,8 +141,6 @@
                     <systemPropertyVariables>
                         <tenantwall.config>${tenantwall.config.file}</tenantwall.config>
                     </systemPropertyVariables>
-                    <!-- Redirect emoji/special chars away from surefire binary channel -->
-                    <redirectTestOutputToFile>true</redirectTestOutputToFile>
                 </configuration>
                 <executions>
                     <execution>
