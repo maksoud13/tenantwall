@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class TenantwallConfig {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     // ═══ Filter ═══
     private static volatile boolean enabled = true;

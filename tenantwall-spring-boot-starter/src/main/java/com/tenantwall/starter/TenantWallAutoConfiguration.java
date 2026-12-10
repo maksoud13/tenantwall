@@ -29,7 +29,7 @@ import org.springframework.core.annotation.Order;
 @ConditionalOnProperty(name = "tenantwall.enabled", matchIfMissing = true)
 public class TenantWallAutoConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     @Bean
     @ConditionalOnMissingBean(name = "tenantWallFilter")

@@ -21,7 +21,7 @@ if [ ! -x "$MVN_BIN" ]; then
 fi
 
 # ─── Check agent jar exists ───
-AGENT_JAR_UNIX="$(cygpath -u "$HOME")/.m2/repository/com/tenantwall/agent-module/1.0.0-SNAPSHOT/agent-module-1.0.0-SNAPSHOT.jar"
+AGENT_JAR_UNIX="$(cygpath -u "$HOME")/.m2/repository/io/github/maksoud13/agent-module/1.2.2/agent-module-1.2.2.jar"
 if [ ! -f "$AGENT_JAR_UNIX" ]; then
     echo "❌ Agent JAR not found: $AGENT_JAR_UNIX"
     echo "   Run: cd .. && mvn install -pl agent-module -DskipTests"

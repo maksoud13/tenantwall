@@ -14,7 +14,7 @@ import java.sql.Connection;
 import java.sql.Statement;
 
 public class tenantwallAgent {
-        private static final Logger log = LoggerFactory.getLogger("TenantWall");
+        public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
         public static void premain(String agentArgs, Instrumentation inst) {
                 log.info("{} tenantwall Agent Loaded (v4 - Hibernate + Argument)", LogTags.AGENT);

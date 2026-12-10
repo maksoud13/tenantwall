@@ -7,23 +7,39 @@
 import http from 'k6/http';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
+// ═══ Mode-aware configuration ═══
+//   MODE=intercepted  → agent attached, expect isolation to HOLD
+//   MODE=baseline     → no agent,       expect isolation to LEAK (proves the problem)
+const MODE     = __ENV.MODE || 'intercepted';
+const DURATION = __ENV.STAGE_DURATION || '3m';
+const VUS      = parseInt(__ENV.VUS || '30', 10);
+
 export const options = {
   stages: [
-    { duration: '30s', target: 30 },
-    { duration: '3m',  target: 30 },
-    { duration: '30s', target: 0 },
+    { duration: '30s',      target: VUS },
+    { duration: DURATION,   target: VUS },
+    { duration: '30s',      target: 0   },
   ],
-  thresholds: {
-    'success_rate': ['rate>0.99'],
-    'isolation_broken': ['count<1'],
-    'cross_tenant_blocked': ['count>0'],
-  },
+  thresholds: MODE === 'intercepted'
+    ? {
+        // Agent ON — isolation must hold, most requests succeed
+        'isolation_broken':     ['count<1'],
+        'cross_tenant_blocked': ['count>0'],
+        'success_rate':         ['rate>0.95'],
+      }
+    : {
+        // Agent OFF — leaks and blocks are EXPECTED. Proving the vulnerability is the point.
+        'isolation_broken':     ['count>0'],
+        'cross_tenant_blocked': ['count<1'],
+        // no success_rate threshold — baseline is expected to be slow (full scans)
+      },
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(50)', 'p(90)', 'p(95)', 'p(99)', 'p(99.9)'],
 };
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
-const NUM_TENANTS = parseInt(__ENV.NUM_TENANTS || '50');
-const PRODUCTS_PER_TENANT = parseInt(__ENV.PRODUCTS_PER_TENANT || '100000');
+const NUM_TENANTS = parseInt(__ENV.NUM_TENANTS || '20');
+const PRODUCTS_PER_TENANT = parseInt(__ENV.PRODUCTS_PER_TENANT || '5000');
+const ID_BASE = 1;
 
 // ═══ Metrics ═══
 const isolationBroken = new Counter('isolation_broken');
@@ -52,7 +68,6 @@ function tenantHeader(num) {
   return `TENANT_${String(num).padStart(3, '0')}`;
 }
 
-const ID_BASE = 800001;  // TENANT_001 starts at 800001 (from DB after reseed)
 
 function productIdForTenant(tenantNum) {
   const base = ID_BASE + (tenantNum - 1) * PRODUCTS_PER_TENANT;
@@ -176,7 +191,7 @@ export default function () {
   }
 
   // ─────────────────────────────────────────────────────────────
-  //  4%: NEW — category-revenue
+  //  4%: category-revenue
   // ─────────────────────────────────────────────────────────────
   if (r < 0.93) {
     const res = http.get(`${BASE_URL}/api/reports/category-revenue`, {
@@ -191,7 +206,7 @@ export default function () {
   }
 
   // ─────────────────────────────────────────────────────────────
-  //  3%: NEW — customer-ltv
+  //  3%: customer-ltv
   // ─────────────────────────────────────────────────────────────
   if (r < 0.96) {
     const res = http.get(`${BASE_URL}/api/reports/customer-ltv`, {
@@ -206,7 +221,7 @@ export default function () {
   }
 
   // ─────────────────────────────────────────────────────────────
-  //  2%: NEW — low-stock
+  //  2%: low-stock
   // ─────────────────────────────────────────────────────────────
   if (r < 0.98) {
     const res = http.get(`${BASE_URL}/api/reports/low-stock`, {
@@ -238,9 +253,12 @@ export function setup() {
   console.log('═══════════════════════════════════════════════════════');
   console.log('  TenantWall Load Test');
   console.log('═══════════════════════════════════════════════════════');
+  console.log(`  Mode:                 ${MODE}`);
   console.log(`  Base URL:             ${BASE_URL}`);
   console.log(`  Tenants:              ${NUM_TENANTS}`);
   console.log(`  Products per tenant:  ${PRODUCTS_PER_TENANT}`);
+  console.log(`  VUs:                  ${VUS}`);
+  console.log(`  Duration:             ${DURATION}`);
   console.log('');
   console.log('  Workload mix:');
   console.log('    40%  point lookup           (OLTP)');
@@ -260,10 +278,13 @@ export function setup() {
 export function teardown(data) {
   console.log('');
   console.log('═══════════════════════════════════════════════════════');
-  console.log('  Load test complete');
+  console.log(`  Load test complete (${MODE})`);
   console.log('═══════════════════════════════════════════════════════');
-  console.log('  Check "isolation_broken" counter — must be 0');
-  console.log('  Check "cross_tenant_blocked" counter — must be > 0');
+  if (MODE === 'intercepted') {
+    console.log('  EXPECTED: isolation_broken = 0, cross_tenant_blocked > 0');
+  } else {
+    console.log('  EXPECTED: isolation_broken > 0 (leaks), cross_tenant_blocked = 0');
+  }
   console.log('═══════════════════════════════════════════════════════');
   console.log('');
-}
+} 

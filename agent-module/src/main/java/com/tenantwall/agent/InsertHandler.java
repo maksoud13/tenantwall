@@ -16,7 +16,7 @@ import java.util.Locale;
 
 public class InsertHandler {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     public static String handle(Insert insert, String column, String value) {
         boolean targetExcluded = isExcluded(insert.getTable());

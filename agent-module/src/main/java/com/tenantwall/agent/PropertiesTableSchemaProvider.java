@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
  * </ol>
  */
 public final class PropertiesTableSchemaProvider implements TableSchemaProvider {
- private static final Logger log = LoggerFactory.getLogger("TenantWall");
+ public static final Logger log = LoggerFactory.getLogger("TenantWall");
     private final Map<String, List<String>> schemas = new ConcurrentHashMap<>();
 
     public PropertiesTableSchemaProvider() {

@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PODS_DIR="$ROOT/pods"
 APP="$ROOT/target/megaexample.jar"
 WIN_HOME="$(cygpath -w "$HOME")"
-AGENT_JAR="${WIN_HOME}\\.m2\\repository\\com\\tenantwall\\agent-module\\1.0.0-SNAPSHOT\\agent-module-1.0.0-SNAPSHOT.jar"
+AGENT_JAR="${WIN_HOME}\\.m2\\repository\\io\\github\\maksoud13\\agent-module\\1.2.2\\agent-module-1.2.2.jar"
 
 # ⚙️ Pool per pod — 5 × 20 = 100 (safe under MySQL 151)
 HIKARI_MAX_POOL=20

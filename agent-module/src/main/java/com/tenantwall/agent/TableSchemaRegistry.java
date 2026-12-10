@@ -15,7 +15,7 @@ import java.util.ServiceLoader;
  */
 public final class TableSchemaRegistry {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
 
     private static volatile TableSchemaProvider provider = resolve();
 

@@ -29,7 +29,7 @@ import org.slf4j.LoggerFactory;
  * </ul>
  */
 public class SqlModifierUtils {
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
     // ═══════════════════════════════════════════════════════════════
     // 1. Filter condition
     // ═══════════════════════════════════════════════════════════════

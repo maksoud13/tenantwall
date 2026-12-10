@@ -7,8 +7,22 @@ export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "$0")"
 
+# ── Resolve SLF4J jars for -Xbootclasspath/a ──
+resolve_bootcp() {
+    local api lc lk
+    api=$(find "$HOME/.m2/repository/org/slf4j/slf4j-api" -name "slf4j-api-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    lc=$(find "$HOME/.m2/repository/ch/qos/logback/logback-classic" -name "logback-classic-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    lk=$(find "$HOME/.m2/repository/ch/qos/logback/logback-core" -name "logback-core-*.jar" ! -name "*sources*" 2>/dev/null | sort -V | tail -1)
+    [ -z "$api" ] && { echo "ERROR: slf4j-api jar missing" >&2; return 1; }
+    local p; p="$(cygpath -w "$api")"
+    [ -n "$lc" ] && p="${p};$(cygpath -w "$lc")"
+    [ -n "$lk" ] && p="${p};$(cygpath -w "$lk")"
+    echo "$p"
+}
+BOOTCP="$(resolve_bootcp)" || exit 1
+
 WIN_HOME="$(cygpath -w "$HOME" 2>/dev/null || echo "$HOME")"
-AGENT_JAR="${WIN_HOME}/.m2/repository/com/tenantwall/agent-module/1.0.0-SNAPSHOT/agent-module-1.0.0-SNAPSHOT.jar"
+AGENT_JAR="${WIN_HOME}/.m2/repository/io/github/maksoud13/agent-module/1.2.2/agent-module-1.2.2.jar"
 APP_JAR="target/megaexample.jar"
 APP_WIN="$(cygpath -w "$(pwd)/$APP_JAR")"
 CONFIG_WIN="$(cygpath -w "$(pwd)/tenantwall.properties")"
@@ -19,9 +33,15 @@ VUS="${VUS:-30}"
 WARMUP_DURATION="${WARMUP_DURATION:-30s}"
 BASE_URL="http://localhost:8080"
 
+# ── Single source of truth for data layout ──
+# MUST match the seed: 20 tenants × 5,000 products = 100,000 rows
+# TENANT_001 = IDs 1..5000, TENANT_002 = 5001..10000, ...
+NUM_TENANTS=20
+PRODUCTS_PER_TENANT=5000
+
 # IDs from DB (TENANT_001 / TENANT_002)
-ID_T1_OWN=800001
-ID_T2_OWN=900001
+ID_T1_OWN=1
+ID_T2_OWN=5001
 
 SKIP_BASELINE=0
 SKIP_INTERCEPTED=0
@@ -53,6 +73,7 @@ start_app() {
     local mode="$1" log="$2"
     if [ "$mode" = "intercepted" ]; then
         java -javaagent:"${AGENT_JAR}" \
+             -Xbootclasspath/a:"${BOOTCP}" \
              -Dtenantwall.config="${CONFIG_WIN}" \
              -Dfile.encoding=UTF-8 \
              -Xms2g -Xmx5g \
@@ -113,20 +134,46 @@ smoke_endpoints() {
 }
 
 verify_isolation() {
+    local mode="$1"
     local t1="TENANT_001"
     local status
     status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 \
              -H "X-Tenant-Id: $t1" "${BASE_URL}/api/products/${ID_T2_OWN}")
-    if [ "$status" = "403" ] || [ "$status" = "404" ]; then
-        echo "    [OK] Cross-tenant: $status (isolated)"
-        return 0
-    elif [ "$status" = "200" ]; then
-        echo "    [X] ISOLATION BROKEN: HTTP 200"
-        return 1
+
+    if [ "$mode" = "baseline" ]; then
+        if [ "$status" = "200" ]; then
+            echo "    [OK] Baseline leak confirmed: HTTP 200 (expected without agent)"
+            return 0
+        else
+            echo "    [X] Baseline unexpected: $status (expected 200 — no agent)"
+            return 1
+        fi
     else
-        echo "    ? Unexpected status: $status"
-        return 1
+        if [ "$status" = "403" ] || [ "$status" = "404" ]; then
+            echo "    [OK] Intercepted isolated: $status"
+            return 0
+        elif [ "$status" = "200" ]; then
+            echo "    [X] AGENT LEAK: HTTP 200 — real bug, isolation not working"
+            return 1
+        else
+            echo "    ? Unexpected status: $status"
+            return 1
+        fi
     fi
+}
+
+# ── k6 wrapper — passes ALL config to JS, overriding JS defaults ──
+run_k6() {
+    local mode="$1"; shift
+    k6 run \
+        -e BASE_URL="$BASE_URL" \
+        -e MODE="$mode" \
+        -e NUM_TENANTS="$NUM_TENANTS" \
+        -e PRODUCTS_PER_TENANT="$PRODUCTS_PER_TENANT" \
+        -e STAGE_DURATION="$STAGE_DURATION" \
+        -e VUS="$VUS" \
+        "$@" \
+        "$JS_SCRIPT"
 }
 
 run_test() {
@@ -167,7 +214,7 @@ run_test() {
     ok "All endpoints reachable"
 
     step "Cross-tenant isolation"
-    if ! verify_isolation; then
+    if ! verify_isolation "$mode"; then
         err "ISOLATION BROKEN — aborting"
         stop_app "$pid"
         return 1
@@ -175,12 +222,7 @@ run_test() {
     ok "Isolation verified"
 
     step "Warmup ($WARMUP_DURATION)"
-    k6 run --quiet --no-summary \
-        -e BASE_URL="$BASE_URL" \
-        -e NUM_TENANTS=50 \
-        -e PRODUCTS_PER_TENANT=100000 \
-        --vus 10 --duration "$WARMUP_DURATION" \
-        "$JS_SCRIPT" 2>&1 | tail -3 || true
+    run_k6 "$mode" --quiet --vus 10 --duration "$WARMUP_DURATION" 2>&1 | tail -3 || true
     ok "Warmup done"
 
     if [ "$mode" = "intercepted" ]; then
@@ -190,13 +232,9 @@ run_test() {
     fi
 
     step "Load test ($STAGE_DURATION @ $VUS VUs)"
-    k6 run \
-        -e BASE_URL="$BASE_URL" \
-        -e NUM_TENANTS=50 \
-        -e PRODUCTS_PER_TENANT=100000 \
+    run_k6 "$mode" \
         --out json="$outdir/k6-raw.json" \
         --summary-export "$outdir/k6-summary.json" \
-        "$JS_SCRIPT" \
         2>&1 | tee "$outdir/k6-output.txt"
 
     if [ "$mode" = "intercepted" ]; then
@@ -215,6 +253,7 @@ echo "==========================================================="
 echo -e "${BOLD}  Megaexample Load Test Suite${NC}"
 echo "==========================================================="
 echo "  Stage: $STAGE_DURATION | VUs: $VUS | Warmup: $WARMUP_DURATION"
+echo "  Data:  $NUM_TENANTS tenants × $PRODUCTS_PER_TENANT products = $((NUM_TENANTS * PRODUCTS_PER_TENANT)) rows"
 echo ""
 
 step "Pre-flight"
@@ -240,19 +279,14 @@ echo "==========================================================="
 echo -e "${BOLD}  RESULTS${NC}"
 echo "==========================================================="
 
-if [ -f results/intercepted/k6-output.txt ]; then
-    echo -e "  ${BOLD}Intercepted (with agent):${NC}"
-    grep -E "own_tenant_ok|cross_tenant_blocked|isolation_broken|not_found_404|server_errors_5xx|http_reqs\." \
-        results/intercepted/k6-output.txt | sed 's/^/    /'
-    echo ""
-
-    echo -e "  ${BOLD}Latency:${NC}"
-    for ep in oltp_lookup oltp_list oltp_sku olap_cte olap_window; do
-        line=$(grep "latency_${ep}_ms" results/intercepted/k6-output.txt | head -1)
-        [ -n "$line" ] && echo "    $line"
-    done
-    echo ""
-fi
+for mode in baseline intercepted; do
+    if [ -f results/$mode/k6-output.txt ]; then
+        echo -e "  ${BOLD}$mode:${NC}"
+        grep -E "isolation_broken|cross_tenant_blocked|own_tenant_ok|success_rate" \
+            results/$mode/k6-output.txt | grep -v threshold | sed 's/^/    /' | head -8
+        echo ""
+    fi
+done
 
 if [ -f results/intercepted/tenantwall-stats.json ]; then
     echo -e "  ${BOLD}TenantWall agent:${NC}"

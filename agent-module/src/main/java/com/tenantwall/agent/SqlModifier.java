@@ -38,7 +38,7 @@ import java.io.StringReader;
  */
 public class SqlModifier {
 
-    private static final Logger log = LoggerFactory.getLogger("TenantWall");
+    public static final Logger log = LoggerFactory.getLogger("TenantWall");
     private static final CCJSqlParserManager PARSER = new CCJSqlParserManager();
 
     /**
