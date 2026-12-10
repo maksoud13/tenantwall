@@ -16,7 +16,7 @@
     <properties>
         <java.version>21</java.version>
         <tenantwall.agent.jar>
-            ${user.home}/.m2/repository/com/tenantwall/agent-module/1.2.0/agent-module-1.2.0.jar</tenantwall.agent.jar>
+            ${user.home}/.m2/repository/com/tenantwall/agent-module/1.2.2/agent-module-1.2.2.jar</tenantwall.agent.jar>
         <tenantwall.config.file>${project.basedir}/tenantwall.properties</tenantwall.config.file>
     </properties>
 
@@ -48,7 +48,7 @@
         <dependency>
             <groupId>io.github.maksoud13</groupId>
             <artifactId>agent-module</artifactId>
-            <version>1.2.0</version>
+            <version>1.2.2</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>

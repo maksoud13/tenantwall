@@ -1,0 +1,23 @@
+tenantwall:
+  enabled: true
+
+  filter:
+    column: tenant_id
+    onMissing: FAIL
+
+  tenant:
+    strategy: jwt
+    jwtClaim: tenant_id
+    jwtHeader: Authorization
+    jwtPrefix: "Bearer "
+
+  insert:
+    strategy: APPEND
+
+  parser:
+    url: ${TENANTWALL_PARSER_URL:http://127.0.0.1:8000}
+    dialect: ${TENANTWALL_PARSER_DIALECT:postgresql}   
+    enforceAuth: ${TENANTWALL_PARSER_ENFORCE_AUTH:true}
+    secret: ${TENANTWALL_PARSER_SECRET:x1234567890abcdef1234567890abcdef}
+    token:
+      ttlSeconds: 60
