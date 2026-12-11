@@ -1,0 +1,216 @@
+name: Benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "Data size preset"
+        required: false
+        default: "default"
+        type: choice
+        options:
+          - smoke
+          - default
+          - medium
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TENANTWALL_VERSION: "1.2.2"
+  SIZE: ${{ github.event.inputs.size || 'default' }}
+
+jobs:
+  benchmark:
+    name: Run benchmark suite
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install k6
+        shell: pwsh
+        run: |
+          choco install k6 -y --no-progress
+          k6 version
+
+      - name: Start Docker services
+        working-directory: integrations-projects/megaexample
+        shell: bash
+        run: |
+          docker compose up -d
+          echo "Waiting for MySQL to be healthy..."
+          for i in $(seq 1 60); do
+            if docker ps --filter "name=mega-mysql" --format '{{.Status}}' | grep -q "healthy"; then
+              echo "MySQL healthy"
+              break
+            fi
+            sleep 2
+          done
+          echo "Waiting for parser..."
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/ > /dev/null 2>&1; then
+              echo "Parser up"
+              break
+            fi
+            sleep 2
+          done
+          docker compose ps
+
+      - name: Build application
+        working-directory: integrations-projects/megaexample
+        shell: bash
+        run: mvn -B -ntp -DskipTests package
+
+      - name: Seed database
+        working-directory: integrations-projects/megaexample
+        shell: bash
+        run: |
+          java -jar target/megaexample.jar --spring.profiles.active=seed > /tmp/seed.log 2>&1 &
+          SEED_PID=$!
+          for i in $(seq 1 90); do
+            if grep -q "Seeding complete" /tmp/seed.log 2>/dev/null; then
+              echo "Seed complete after ~$((i*2))s"
+              break
+            fi
+            if ! kill -0 $SEED_PID 2>/dev/null; then
+              echo "Seeder died - tail:"
+              tail -50 /tmp/seed.log
+              exit 1
+            fi
+            sleep 2
+          done
+          kill $SEED_PID 2>/dev/null || true
+          sleep 3
+          docker exec mega-mysql mysql -uroot -proot -N -e \
+            "SELECT tenant_id, COUNT(*) FROM mega_demo.products GROUP BY 1 ORDER BY 1 LIMIT 3"
+
+      - name: Run benchmark suite
+        id: bench
+        working-directory: integrations-projects/megaexample
+        shell: bash
+        continue-on-error: true
+        run: |
+          bash run-all-tests.sh --quick 2>&1 | tee /tmp/bench.log
+          echo "---"
+          echo "Summary:"
+          grep -E "Concurrency:|JWT E2E:|Load test:|Strategies:" /tmp/bench.log || true
+
+      - name: Extract verdict
+        id: verdict
+        if: always()
+        shell: bash
+        run: |
+          LOG=/tmp/bench.log
+          [ -f "$LOG" ] || { echo "bench_passed=false" >> $GITHUB_OUTPUT; exit 0; }
+
+          PASSED=true
+          grep -q "Concurrency:  PASS" "$LOG" || PASSED=false
+          grep -q "JWT E2E:      PASS" "$LOG" || PASSED=false
+          grep -q "Strategies:   PASS" "$LOG" || PASSED=false
+
+          if [ "$PASSED" = "true" ]; then
+            echo "bench_passed=true" >> $GITHUB_OUTPUT
+            echo "All suites passed"
+          else
+            echo "bench_passed=false" >> $GITHUB_OUTPUT
+            echo "One or more suites failed"
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ github.run_number }}-${{ env.SIZE }}
+          path: |
+            integrations-projects/megaexample/results/
+            integrations-projects/megaexample/test-reports/
+            /tmp/bench.log
+            /tmp/seed.log
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "# TenantWall Benchmark"
+            echo ""
+            echo "**Run:** #${{ github.run_number }} | **Agent:** \`$TENANTWALL_VERSION\` | **Size:** \`$SIZE\` | **Runner:** \`${{ runner.os }}\`"
+            echo "**Commit:** \`${{ github.sha }}\`"
+            echo ""
+            LATEST=$(ls -t integrations-projects/megaexample/test-reports/*/report.md 2>/dev/null | head -1)
+            if [ -n "$LATEST" ]; then
+              echo "---"
+              cat "$LATEST"
+            else
+              echo "_No report generated this run - see artifacts for details._"
+              echo ""
+              echo "### Log tail"
+              echo '```'
+              tail -40 /tmp/bench.log 2>/dev/null || echo "(no log)"
+              echo '```'
+            fi
+          } >> $GITHUB_STEP_SUMMARY
+
+      - name: Comment on PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const passed = '${{ steps.verdict.outputs.bench_passed }}' === 'true';
+            const icon = passed ? 'PASS' : 'FAIL';
+            const reportPath = 'integrations-projects/megaexample/test-reports';
+            let body = `## ${icon} Benchmark Results\n\n`;
+            body += `**Agent:** \`${{ env.TENANTWALL_VERSION }}\` | **Size:** \`${{ env.SIZE }}\`\n\n`;
+
+            try {
+              const dirs = fs.readdirSync(reportPath).sort().reverse();
+              if (dirs.length > 0) {
+                const report = fs.readFileSync(`${reportPath}/${dirs[0]}/report.md`, 'utf8');
+                body += report;
+              } else {
+                body += '_No report found - see workflow logs._';
+              }
+            } catch (e) {
+              body += `_Could not read report: ${e.message}_`;
+            }
+
+            body += `\n\n---\n[View full run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: body,
+            });
+
+      - name: Fail if benchmark failed
+        if: steps.verdict.outputs.bench_passed != 'true'
+        shell: bash
+        run: |
+          echo "::error::Benchmark failed - check artifacts and job summary"
+          exit 1
