@@ -7,35 +7,34 @@
 
 ## TL;DR
 
-**Without TenantWall: 1,874 cross-tenant data leaks in 4 minutes. With TenantWall: 0.**
-
+**The baseline run reported 1,874 cross-tenant leaks. With TenantWall enabled, 0 leaks were observed during the test.**
 | Metric | Baseline (no agent) | Intercepted (TenantWall) |
 |---|---|---|
 | **Cross-tenant leaks** | **1,874** | **0** |
-| Cross-tenant blocked | 0 | (from intercepted run) |
-| Own-tenant reads | (paste) | (paste) |
-| Success rate | (paste) | (paste) |
-| OLTP lookup p50 | (paste) | (paste) |
-| CTE report p50 | (paste) | (paste) |
+| Cross-tenant blocked | 0 | (TODO) |
+| Own-tenant reads | (TODO) | (TODO) |
+| Success rate | (TODO) | (TODO) |
+| OLTP lookup p50 | (TODO) | (TODO) |
+| CTE report p50 | (TODO) | (TODO) |
 
 ## Sample leaks from baseline (real tenant-crossing reads)
 
-\`\`\`
+```
 (5 lines from results/baseline/k6-output.txt grep CRITICAL)
-\`\`\`
+```
 
 Each line is a request where tenant A read tenant B's row and got HTTP 200.
-With TenantWall attached, every identical request returns 403.
+TODO: Check the intercepted test results to confirm the HTTP status codes.
 
 ## Reproduction
 
-\`\`\`bash
+```bash
 git clone https://github.com/<you>/megaexample.git
 cd megaexample
 ./benchmark/run-all-tests.sh
-\`\`\`
+```
 
-Same seed, same scripts, same result.
+Follow the steps above to run the benchmark.
 
 ## Test suites
 
@@ -46,4 +45,4 @@ Same seed, same scripts, same result.
 | Strategies | ✅ 14/14 — header, fixed, session, cookie, jwt, validation, conflict | |
 | Load test | ✅ baseline 1,874 leaks / intercepted 0 leaks | |
 
-**All four suites green. The isolation guarantee is proven under real load.**
+**All four test suites passed. The load test reported 0 cross-tenant leaks with TenantWall enabled.**
