@@ -130,6 +130,7 @@ jobs:
                -Dtenantwall.tenant.strategy=header \
                -Dtenantwall.filter.column=tenant_id \
                -Dtenantwall.filter.onMissing=FAIL \
+               -Dtenantwall.parser.secret=x1234567890abcdef1234567890abcdef \
                -Dtenantwall.parser.url=http://localhost:8000 \
                -Dfile.encoding=UTF-8 \
                -Xms1g -Xmx3g \
