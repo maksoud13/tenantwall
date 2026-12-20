@@ -68,7 +68,22 @@ jobs:
       - name: Build
         working-directory: integrations-projects/megaexample
         run: mvn -B -ntp -DskipTests package
-
+      - name: Initialize schema
+        working-directory: integrations-projects/megaexample
+        run: |
+          if [ ! -f src/main/resources/schema.sql ]; then
+            echo "ERROR: schema.sql not found"
+            find . -type f -name "*.sql" -not -path "./target/*"
+            exit 1
+          fi
+          echo "Loading schema.sql into mega_demo..."
+          docker exec -i mega-mysql mysql -uroot -proot --default-character-set=utf8mb4 mega_demo < src/main/resources/schema.sql
+          echo ""
+          echo "Tables created:"
+          docker exec mega-mysql mysql -uroot -proot -N -e "SHOW TABLES FROM mega_demo" | wc -l
+          echo ""
+          echo "Sample:"
+          docker exec mega-mysql mysql -uroot -proot -N -e "SHOW TABLES FROM mega_demo" | head -10
       - name: Seed database
         working-directory: integrations-projects/megaexample
         run: |
