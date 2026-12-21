@@ -1,0 +1,277 @@
+name: Benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Load test duration (e.g. 30s, 1m, 3m)"
+        required: false
+        default: "1m"
+        type: string
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TENANTWALL_VERSION: "1.2.2"
+  LOAD_DURATION: ${{ github.event.inputs.duration || '1m' }}
+
+jobs:
+  benchmark:
+    name: Benchmark suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Setup k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Start Docker services
+        working-directory: integrations-projects/megaexample
+        run: |
+          docker compose up -d
+          echo "Waiting for MySQL..."
+          for i in $(seq 1 60); do
+            if docker exec mega-mysql mysqladmin ping -h localhost -uroot -proot 2>/dev/null | grep -q "mysqld is alive"; then
+              echo "MySQL ready"
+              break
+            fi
+            sleep 2
+          done
+          echo "Waiting for parser..."
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/ >/dev/null 2>&1; then
+              echo "Parser ready"
+              break
+            fi
+            sleep 2
+          done
+          docker compose ps
+
+      - name: Build
+        working-directory: integrations-projects/megaexample
+        run: mvn -B -ntp -DskipTests package
+      - name: Initialize schema
+        working-directory: integrations-projects/megaexample
+        run: |
+          if [ ! -f src/main/resources/schema.sql ]; then
+            echo "ERROR: schema.sql not found"
+            find . -type f -name "*.sql" -not -path "./target/*"
+            exit 1
+          fi
+          echo "Loading schema.sql into mega_demo..."
+          docker exec -i mega-mysql mysql -uroot -proot --default-character-set=utf8mb4 mega_demo < src/main/resources/schema.sql
+          echo ""
+          echo "Tables created:"
+          docker exec mega-mysql mysql -uroot -proot -N -e "SHOW TABLES FROM mega_demo" | wc -l
+          echo ""
+          echo "Sample:"
+          docker exec mega-mysql mysql -uroot -proot -N -e "SHOW TABLES FROM mega_demo" | head -10
+      - name: Seed database
+        working-directory: integrations-projects/megaexample
+        run: |
+          java -jar target/megaexample.jar --spring.profiles.active=seed > /tmp/seed.log 2>&1 &
+          SEED_PID=$!
+          for i in $(seq 1 90); do
+            if grep -q "Seeding complete" /tmp/seed.log 2>/dev/null; then
+              echo "Seeded after ~$((i*2))s"
+              break
+            fi
+            if ! kill -0 $SEED_PID 2>/dev/null; then
+              echo "Seeder died - tail:"
+              tail -50 /tmp/seed.log
+              exit 1
+            fi
+            sleep 2
+          done
+          kill $SEED_PID 2>/dev/null || true
+          sleep 3
+          docker exec mega-mysql mysql -uroot -proot -N -e "SELECT tenant_id, COUNT(*) FROM mega_demo.products GROUP BY 1 ORDER BY 1 LIMIT 3"
+
+      - name: Concurrency test
+        working-directory: integrations-projects/megaexample
+        continue-on-error: true
+        run: |
+          mvn test-compile failsafe:integration-test failsafe:verify \
+            -Dit.test=ConcurrencyIsolationIT -DskipITs=false 2>&1 | tee /tmp/concurrency.log
+
+      - name: Start app for E2E
+        working-directory: integrations-projects/megaexample
+        run: |
+          AGENT_JAR="$HOME/.m2/repository/io/github/maksoud13/agent-module/${TENANTWALL_VERSION}/agent-module-${TENANTWALL_VERSION}.jar"
+          SLF4J_API=$(find "$HOME/.m2/repository/org/slf4j/slf4j-api" -name "slf4j-api-*.jar" ! -name "*sources*" | sort -V | tail -1)
+          LOGBACK_CLASSIC=$(find "$HOME/.m2/repository/ch/qos/logback/logback-classic" -name "logback-classic-*.jar" ! -name "*sources*" | sort -V | tail -1)
+          LOGBACK_CORE=$(find "$HOME/.m2/repository/ch/qos/logback/logback-core" -name "logback-core-*.jar" ! -name "*sources*" | sort -V | tail -1)
+          BOOTCP="${SLF4J_API}:${LOGBACK_CLASSIC}:${LOGBACK_CORE}"
+
+          echo "AGENT_JAR=$AGENT_JAR"
+          [ -f "$AGENT_JAR" ] || { echo "Agent JAR missing at $AGENT_JAR"; exit 1; }
+          echo "BOOTCP=$BOOTCP"
+
+          nohup java -javaagent:"$AGENT_JAR" \
+               -Xbootclasspath/a:"$BOOTCP" \
+               -Dtenantwall.tenant.strategy=header \
+               -Dtenantwall.filter.column=tenant_id \
+               -Dtenantwall.filter.onMissing=FAIL \
+               -Dtenantwall.parser.url=http://localhost:8000 \
+               -Dtenantwall.parser.secret=x1234567890abcdef1234567890abcdef \
+               -Dfile.encoding=UTF-8 \
+               -Xms1g -Xmx3g \
+               -jar target/megaexample.jar > /tmp/app.log 2>&1 &
+          APP_PID=$!
+          echo "APP_PID=$APP_PID" >> $GITHUB_ENV
+
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/actuator/health 2>/dev/null | grep -q UP; then
+              echo "App ready (PID $APP_PID)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "App failed to start. Log tail:"
+          tail -50 /tmp/app.log
+          exit 1
+
+      - name: JWT E2E
+        working-directory: integrations-projects/megaexample
+        continue-on-error: true
+        run: bash test-jwt-e2e.sh 2>&1 | tee /tmp/jwt.log
+
+      - name: Load test
+        working-directory: integrations-projects/megaexample
+        continue-on-error: true
+        run: |
+          mkdir -p results/intercepted
+          k6 run \
+            -e BASE_URL=http://localhost:8080 \
+            -e MODE=intercepted \
+            -e NUM_TENANTS=20 \
+            -e PRODUCTS_PER_TENANT=5000 \
+            -e STAGE_DURATION="$LOAD_DURATION" \
+            -e VUS=10 \
+            --summary-export=results/intercepted/k6-summary.json \
+            loadtest/loadtest.js 2>&1 | tee results/intercepted/k6-output.txt
+
+      - name: Stop app and containers
+        if: always()
+        run: |
+          if [ -n "$APP_PID" ]; then kill $APP_PID 2>/dev/null || true; fi
+          docker compose -f integrations-projects/megaexample/docker-compose.yml down 2>/dev/null || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ github.run_number }}
+          path: |
+            integrations-projects/megaexample/results/
+            integrations-projects/megaexample/test-reports/
+            /tmp/app.log
+            /tmp/seed.log
+            /tmp/concurrency.log
+            /tmp/jwt.log
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "# Benchmark — agent $TENANTWALL_VERSION"
+            echo ""
+            echo "**Duration:** $LOAD_DURATION | **Run:** #${{ github.run_number }} | **Commit:** \`${{ github.sha }}\`"
+            echo ""
+            echo "## Concurrency"
+            echo '```'
+            grep -E "Requests:|Rows read:|Leaks:|Errors:|Tests run:" /tmp/concurrency.log 2>/dev/null | head -6 || echo "(log unavailable)"
+            echo '```'
+            echo ""
+            echo "## JWT E2E"
+            echo '```'
+            grep -E "PASS=|FAIL=|✅|❌" /tmp/jwt.log 2>/dev/null | tail -10 || echo "(log unavailable)"
+            echo '```'
+            echo ""
+            echo "## Load test (intercepted)"
+            echo '```'
+            grep -E "isolation_broken|cross_tenant_blocked|own_tenant_ok|success_rate" integrations-projects/megaexample/results/intercepted/k6-output.txt 2>/dev/null | grep -v threshold | head -8 || echo "(log unavailable)"
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY
+
+      - name: Comment on PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let body = `## Benchmark — agent \`${{ env.TENANTWALL_VERSION }}\`\n\n`;
+            try {
+              const log = fs.readFileSync('integrations-projects/megaexample/results/intercepted/k6-output.txt', 'utf8');
+              const lines = log.split('\n').filter(l =>
+                (l.includes('isolation_broken') || l.includes('cross_tenant_blocked') || l.includes('success_rate'))
+                && !l.includes('threshold')
+              ).slice(0, 6).join('\n');
+              body += '```\n' + lines + '\n```\n';
+            } catch (e) {
+              body += '_No load test output found._\n';
+            }
+            body += `\n[View full run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: context.issue.number, body
+            });
+
+      - name: Fail on real failures
+        run: |
+          FAIL=0
+
+          # Concurrency leaks
+          if grep -q "Leaks:[[:space:]]*[1-9]" /tmp/concurrency.log 2>/dev/null; then
+            echo "::error::Concurrency test found leaks"
+            FAIL=1
+          fi
+
+          # Load test isolation
+          if [ -f integrations-projects/megaexample/results/intercepted/k6-output.txt ]; then
+            K6=integrations-projects/megaexample/results/intercepted/k6-output.txt
+
+            if grep -qE "isolation_broken[^:]*:[[:space:]]*[1-9]" "$K6"; then
+              echo "::error::Load test found cross-tenant leaks"
+              FAIL=1
+            fi
+
+            # OLAP 5xx (anything more than noise = OLAP broken)
+            ERR5XX=$(grep "server_errors_5xx" "$K6" | head -1 | grep -oE "[0-9]+" | head -1)
+            if [ -n "$ERR5XX" ] && [ "$ERR5XX" -gt 500 ]; then
+              echo "::error::OLAP endpoints returning 5xx ($ERR5XX server errors) — parser sidecar likely broken"
+              FAIL=1
+            fi
+
+            # Success rate below threshold
+            if grep -q "thresholds on metrics 'success_rate' have been crossed" /tmp/bench.log 2>/dev/null \
+               || grep -q "rate>0.95' failed" "$K6" 2>/dev/null; then
+              echo "::error::Load test success_rate below 95% — check OLAP and parser auth"
+              FAIL=1
+            fi
+          else
+            echo "::error::No k6 output found — load test did not run"
+            FAIL=1
+          fi
+
+          exit $FAIL

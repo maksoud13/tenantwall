@@ -13,6 +13,7 @@
 [![Tests](https://img.shields.io/badge/tests-414-brightgreen)](docs/07-test-results.md)
 [![Databases](https://img.shields.io/badge/databases-4-blue)](./docs/05-support-matrix.md)
 [![Strategies](https://img.shields.io/badge/strategies-5-purple)](./docs/03-the-solution.md#tenant-resolution-strategies-v11)
+[![Benchmark](https://github.com/maksoud13/tenantwall/actions/workflows/benchmark.yml/badge.svg)](https://github.com/maksoud13/tenantwall/actions/workflows/benchmark.yml)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17512/badge)](https://www.bestpractices.dev/projects/17512)
 
 TenantWall is a Java agent that intercepts every SQL query at the JDBC layer and injects tenant filters — with **zero application code changes**. It works with any framework that uses JDBC (Spring Boot, Quarkus, plain Java) and any database.

@@ -65,3 +65,5 @@ new test
 k6-raw.json
 results/intercepted/
 results/baseline/
+ci-reports
+ci-results
