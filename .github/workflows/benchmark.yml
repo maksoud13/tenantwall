@@ -130,8 +130,8 @@ jobs:
                -Dtenantwall.tenant.strategy=header \
                -Dtenantwall.filter.column=tenant_id \
                -Dtenantwall.filter.onMissing=FAIL \
-               -Dtenantwall.parser.secret=x1234567890abcdef1234567890abcdef \
                -Dtenantwall.parser.url=http://localhost:8000 \
+               -Dtenantwall.parser.secret=x1234567890abcdef1234567890abcdef \
                -Dfile.encoding=UTF-8 \
                -Xms1g -Xmx3g \
                -jar target/megaexample.jar > /tmp/app.log 2>&1 &
@@ -237,17 +237,41 @@ jobs:
               issue_number: context.issue.number, body
             });
 
-      - name: Fail on real leaks
+      - name: Fail on real failures
         run: |
           FAIL=0
+
+          # Concurrency leaks
           if grep -q "Leaks:[[:space:]]*[1-9]" /tmp/concurrency.log 2>/dev/null; then
             echo "::error::Concurrency test found leaks"
             FAIL=1
           fi
+
+          # Load test isolation
           if [ -f integrations-projects/megaexample/results/intercepted/k6-output.txt ]; then
-            if grep -qE "isolation_broken[^:]*:[[:space:]]*[1-9]" integrations-projects/megaexample/results/intercepted/k6-output.txt; then
+            K6=integrations-projects/megaexample/results/intercepted/k6-output.txt
+
+            if grep -qE "isolation_broken[^:]*:[[:space:]]*[1-9]" "$K6"; then
               echo "::error::Load test found cross-tenant leaks"
               FAIL=1
             fi
+
+            # OLAP 5xx (anything more than noise = OLAP broken)
+            ERR5XX=$(grep "server_errors_5xx" "$K6" | head -1 | grep -oE "[0-9]+" | head -1)
+            if [ -n "$ERR5XX" ] && [ "$ERR5XX" -gt 500 ]; then
+              echo "::error::OLAP endpoints returning 5xx ($ERR5XX server errors) — parser sidecar likely broken"
+              FAIL=1
+            fi
+
+            # Success rate below threshold
+            if grep -q "thresholds on metrics 'success_rate' have been crossed" /tmp/bench.log 2>/dev/null \
+               || grep -q "rate>0.95' failed" "$K6" 2>/dev/null; then
+              echo "::error::Load test success_rate below 95% — check OLAP and parser auth"
+              FAIL=1
+            fi
+          else
+            echo "::error::No k6 output found — load test did not run"
+            FAIL=1
           fi
+
           exit $FAIL
